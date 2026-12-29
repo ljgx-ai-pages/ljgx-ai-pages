@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
+<title>两江观象·AI预报 - AI预报动态交互地图</title>
+<link rel="icon" type="image/png" href="assets/logo_64.png"/>
+<link rel="stylesheet" href="assets/theme.css?v=4064d63f"/>
+<script src="assets/theme_switcher.js?v=4064d63f"></script>
+<link rel="stylesheet" href="assets/themes.css?v=4064d63f"/>
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #091426; color: #f8fafc;
+  }
+  #cv { display: block; width: 100vw; height: 100vh; cursor: crosshair; background: #091426; touch-action: none; }
+  body.embedded #cv { touch-action: pan-y; }
+  #cv.dragging { cursor: grabbing; }
+
+  .hud {
+    background: rgba(11, 23, 42, 0.80);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(186, 230, 253, 0.16);
+    box-shadow: var(--shadow-hud);
+    color: #f8fafc;
+  }
+
+  /* 轻量加载遮罩 */
+  #mapLoader {
+    position: fixed; inset: 0; z-index: 90;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    background: radial-gradient(circle at 50% 45%, #0f2340 0%, #071120 72%);
+    color: #e0f2fe; font-size: 13px; font-weight: 600;
+    transition: opacity 0.28s ease;
+  }
+  #mapLoader.hide { opacity: 0; pointer-events: none; }
+  .spin-ring {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 3px solid rgba(56, 189, 248, 0.24);
+    border-top-color: #38bdf8;
+    animation: ljgxSpin 0.8s linear infinite;
+  }
+  @keyframes ljgxSpin { to { transform: rotate(360deg); } }
+
+  /* 深海蓝毛玻璃搜索框（v2.0 统一视觉） */
+  .search-box {
+    position: fixed; top: 14px; left: 16px; z-index: 30;
+    display: flex; align-items: center; gap: 7px;
+    background: rgba(11, 23, 42, 0.82);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(186, 230, 253, 0.22);
+    border-radius: var(--r-pill);
+    padding: 5px 10px 5px 13px;
+    width: 256px;
+    box-shadow: var(--shadow-hud);
+    color: #e0f2fe;
+  }
+  .search-box .s-ic { color: #7dd3fc; font-size: 14px; display: inline-flex; }
+  .search-box input {
+    border: none; outline: none; background: transparent; flex: 1;
+    font-size: 13px; color: #f8fafc; user-select: text; min-width: 0;
+  }
+  .search-box input::placeholder { color: rgba(203, 213, 225, 0.65); }
+  .loc-btn {
+    border: none; background: transparent; cursor: pointer;
+    font-size: 15px; color: #7dd3fc; padding: 3px 5px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .loc-btn:hover { color: #fff; background: rgba(56, 189, 248, 0.22); }
+  .search-drop {
+    position: fixed; top: 54px; left: 16px; width: 256px; max-height: 240px;
+    overflow-y: auto;
+    background: rgba(10, 22, 40, 0.96);
+    border-radius: var(--r-md);
+    border: 1px solid rgba(186, 230, 253, 0.22);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+    display: none; z-index: 35;
+  }
+  .s-item {
+    padding: 8px 14px; font-size: 12.5px; cursor: pointer;
+    display: flex; justify-content: space-between; color: #f1f5f9;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .s-item:last-child { border-bottom: none; }
+  .s-item:hover { background: rgba(2, 132, 199, 0.28); color: #fff; }
+  .s-cat { font-size: 10.5px; color: #94a3b8; }
+
+  .brand-top {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 20;
+    display: flex; align-items: center; gap: 8px; padding: 4px 14px 4px 6px;
+    border-radius: var(--r-pill);
+    background: rgba(11, 23, 42, 0.78);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(186, 230, 253, 0.16);
+    color: #fff; font-weight: 700; font-size: 13.5px; letter-spacing: 0.3px;
+    box-shadow: var(--shadow-hud);
+    white-space: nowrap;
+  }
+  .brand-top img { width: 22px; height: 22px; border-radius: 6px; display: block; }
+  body.embedded .brand-top { display: none; }
+  body.embedded #backBtn { display: none; }
+  /* 嵌入式 iframe 禁用重型 backdrop-filter，彻底消除与父页滚动合成嵌套模糊卡顿 */
+  body.embedded .hud,
+  body.embedded .search-box,
+  body.embedded .sw-btn {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(10, 22, 42, 0.88) !important;
+  }
+
+  #backBtn {
+    position: fixed; top: 56px; left: 16px; z-index: 30;
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 6px 13px; border-radius: var(--r-pill); text-decoration: none;
+    background: rgba(11, 23, 42, 0.84);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #f1f5f9; font-size: 12px; font-weight: 600;
+    border: 1px solid rgba(186, 230, 253, 0.20);
+    box-shadow: 0 4px 14px rgba(4, 12, 24, 0.28);
+    transition: background-color 0.16s, border-color 0.16s;
+  }
+  #backBtn:hover { background: #0284c7; border-color: #7dd3fc; color: #fff; }
+
+  /* 右侧图层切换栏 */
+  .rail {
+    position: fixed; top: 14px; right: 14px; z-index: 25;
+    display: flex; flex-direction: column; gap: 4px;
+    padding: 7px 6px; border-radius: 18px;
+  }
+  .rbtn {
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    border: none; background: transparent; color: #e2e8f0;
+    padding: 3px 5px 3px 10px; border-radius: var(--r-pill); cursor: pointer;
+    font-size: 12px; font-weight: 600; transition: background-color 0.16s, color 0.16s;
+    white-space: nowrap;
+  }
+  .rbtn .ico {
+    width: 28px; height: 28px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(255, 255, 255, 0.10); font-size: 15px;
+    border: 1px solid rgba(186, 230, 253, 0.20);
+    transition: background-color 0.16s, border-color 0.16s, box-shadow 0.16s;
+  }
+  .rbtn:hover { background: rgba(255, 255, 255, 0.10); color: #fff; }
+  .rbtn.active { color: #fff; background: rgba(245, 158, 11, 0.24); }
+  .rbtn.active .ico {
+    background: linear-gradient(135deg, #e11d48, #f59e0b);
+    border-color: #fde68a;
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.58);
+  }
+
+  /* 右下角工具栏 + 图例 */
+  .dock-br {
+    position: fixed; right: 14px; bottom: 12px; z-index: 25;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  }
+  .toggles { display: flex; gap: 6px; }
+  .sw-btn {
+    border: 1px solid rgba(186, 230, 253, 0.20);
+    background: rgba(11, 23, 42, 0.80);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #cbd5e1; border-radius: var(--r-pill);
+    padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .sw-btn.on { background: rgba(2, 132, 199, 0.92); color: #fff; border-color: #7dd3fc; }
+  .tool-row { display: flex; gap: 2px; border-radius: var(--r-pill); padding: 3px 5px; }
+  .t-ico {
+    border: none; background: transparent; color: #f1f5f9;
+    width: 28px; height: 24px; border-radius: var(--r-pill);
+    cursor: pointer; font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .t-ico:hover { background: rgba(255, 255, 255, 0.16); }
+  body.embedded #zoomPlus, body.embedded #zoomMinus, body.embedded #resetBtn { display: none; }
+
+  .legend {
+    width: 274px; border-radius: var(--r-pill); padding: 5px 12px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .leg-bar { flex: 1; height: 8px; border-radius: var(--r-pill); }
+  .leg-unit { font-size: 10.5px; font-weight: 700; color: #e2e8f0; min-width: 34px; }
+  .leg-ticks { font-size: 10px; color: #cbd5e1; font-variant-numeric: tabular-nums; display: flex; gap: 6px; }
+
+  /* 左下角一体化时间线 Dock */
+  .timeline {
+    position: fixed; left: 16px; bottom: 8px;
+    width: min(690px, calc(100vw - 320px));
+    z-index: 25; display: flex; align-items: flex-end; gap: 8px;
+  }
+  #playBtn {
+    width: 36px; height: 36px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.92);
+    flex-shrink: 0;
+    background: linear-gradient(135deg, #e11d48, #b91c1c);
+    color: #fff; font-size: 15px; cursor: pointer;
+    box-shadow: 0 6px 18px rgba(225, 29, 72, 0.45);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  #nowBtn {
+    height: 30px; padding: 0 10px; border-radius: var(--r-pill); flex-shrink: 0;
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    background: rgba(11, 23, 42, 0.86);
+    color: #fde047; font-size: 11px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 3px;
+    margin-bottom: 3px;
+  }
+  #nowBtn:hover { background: #f59e0b; color: #0f172a; }
+  .tl-body { flex: 1; position: relative; padding-top: 22px; min-width: 0; }
+  #timeBub {
+    position: absolute; top: 0; left: 0; transform: translateX(-50%);
+    background: #f59e0b; color: #0f172a; font-size: 11px; font-weight: 800;
+    padding: 2px 9px; border-radius: var(--r-pill); white-space: nowrap;
+    box-shadow: 0 3px 10px rgba(245, 158, 11, 0.45); font-variant-numeric: tabular-nums;
+  }
+  #timeBub::after {
+    content: ""; position: absolute; left: 50%; bottom: -4px; transform: translateX(-50%);
+    border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 4px solid #f59e0b;
+  }
+  .tl-track { border-radius: 10px; padding: 6px 10px 4px; position: relative; }
+  #slider { width: 100%; accent-color: #f59e0b; cursor: pointer; margin: 0; display: block; }
+  .tl-ticks {
+    position: relative; height: 15px; font-size: 10px; color: #cbd5e1;
+    margin-top: 3px; font-variant-numeric: tabular-nums;
+  }
+  .tl-ticks span { position: absolute; top: 0; white-space: nowrap; transform: translateX(-50%); }
+  .tl-ticks span.tk-first { transform: translateX(0); }
+  .tl-ticks span.tk-last { transform: translateX(-100%); }
+
+  /* 竖线插针浮窗 */
+  .stem-box {
+    position: fixed; pointer-events: none; z-index: 28; display: none;
+    transform: translate(-50%, -100%);
+  }
+  .stem-card {
+    background: rgba(11, 23, 42, 0.90);
+    color: #fff; border-radius: 8px; padding: 6px 10px; font-size: 12px;
+    border: 1px solid rgba(186, 230, 253, 0.25); white-space: nowrap;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34); font-variant-numeric: tabular-nums;
+  }
+  .stem-card .big { font-size: 16px; font-weight: 800; color: #fde047; }
+  .stem-card .tn { font-size: 11px; color: #7dd3fc; font-weight: 700; }
+  .stem-line { width: 2px; height: 24px; background: #fff; margin: 0 auto; box-shadow: 0 0 4px rgba(0, 0, 0, 0.5); }
+  .stem-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; border: 2px solid #0b2545; margin: -2px auto 0; }
+
+  /* 可拖动 36h 逐小时趋势面板（紧凑高通透，贴合时间线 Dock 正上方，不遮挡 3D 地标） */
+  #meteoBar {
+    position: fixed; left: 16px; bottom: 66px;
+    width: min(580px, calc(100vw - 330px));
+    z-index: 26; border-radius: 10px; padding: 5px 10px 4px; display: none;
+    background: rgba(7, 19, 38, 0.36) !important;
+    border: 1px solid rgba(186, 230, 253, 0.24) !important;
+    box-shadow: 0 4px 16px rgba(4, 12, 24, 0.16) !important;
+  }
+  #meteoBar .mh {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 1px; font-size: 11px; line-height: 1.25;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.78);
+  }
+  #meteoBar .mx {
+    cursor: pointer; color: #cbd5e1; display: inline-flex; align-items: center;
+    border: none; background: transparent; padding: 1px 2px; font-size: 13px;
+  }
+  #meteoBar .mx:hover { color: #fff; }
+  #meteoCv { width: 100%; height: 62px; display: block; cursor: ew-resize; touch-action: none; }
+  .demo-pill { font-size: 10px; background: rgba(250, 204, 21, 0.22); color: #fde047; padding: 1px 6px; border-radius: 999px; margin-left: 6px; }
+
+  .m-tabbar { display: none; }
+  .m-topbar { display: none; }
+
+  /* 移动端极简轻盈瘦身版 + 超薄 44px 贴底五栏导航（释放最大 3D 沙盘视野） */
+  @media (max-width: 720px) {
+    body:not(.embedded) .hud,
+    body:not(.embedded) .search-box,
+    body:not(.embedded) .sw-btn {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      background: rgba(8, 22, 44, 0.88) !important;
+    }
+    body:not(.embedded) .brand-top,
+    body:not(.embedded) #backBtn { display: none; }
+    body:not(.embedded) .m-topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 35;
+      padding: 0 8px;
+      background: rgba(7, 20, 40, 0.94);
+      border-bottom: 1px solid rgba(186, 230, 253, 0.14);
+    }
+    .m-topbar .mt-left {
+      display: flex; align-items: center; gap: 6px;
+      color: #fff; font-size: 12.5px; font-weight: 700; white-space: nowrap;
+    }
+    .m-topbar .mt-left img { width: 20px; height: 20px; border-radius: 5px; }
+    .m-topbar .mt-links { display: flex; align-items: center; gap: 5px; }
+    .m-topbar a {
+      text-decoration: none; font-size: 10.5px; font-weight: 700;
+      padding: 3px 8px; border-radius: var(--r-pill); white-space: nowrap;
+    }
+    .mt-btn-mob { background: linear-gradient(135deg, #0284c7, #38bdf8); color: #071931; }
+    .mt-btn-desk { background: rgba(255, 255, 255, 0.12); color: #e0f2fe; border: 1px solid rgba(186, 230, 253, 0.22); }
+
+    body:not(.embedded) .search-box {
+      top: 46px; left: 8px; right: 64px; width: auto; height: 30px; padding: 0 8px;
+    }
+    body:not(.embedded) .search-box input { font-size: 11.5px; }
+    body:not(.embedded) .search-drop { top: 80px; left: 8px; right: 64px; width: auto; }
+    body:not(.embedded) .rail { top: 46px; right: 5px; padding: 3px 2px; gap: 2px; border-radius: 14px; }
+    body:not(.embedded) .rbtn { font-size: 9px; padding: 1px 2px 1px 4px; gap: 2px; }
+    body:not(.embedded) .rbtn .ico { width: 20px; height: 20px; font-size: 11.5px; }
+
+    body:not(.embedded) .dock-br {
+      left: 8px; right: 8px; bottom: calc(106px + env(safe-area-inset-bottom));
+      align-items: stretch; gap: 4px; pointer-events: none;
+    }
+    body:not(.embedded) .dock-br .toggles { justify-content: flex-start; gap: 4px; pointer-events: auto; }
+    body:not(.embedded) .sw-btn { font-size: 9.8px; padding: 3px 7px; }
+    body:not(.embedded) .dock-br .tool-row {
+      position: fixed; right: 8px; bottom: calc(152px + env(safe-area-inset-bottom)); pointer-events: auto; padding: 2px; gap: 1px;
+    }
+    body:not(.embedded) .t-ico { width: 24px; height: 23px; font-size: 12px; }
+    body:not(.embedded) .dock-br .legend { width: 100%; justify-content: space-between; pointer-events: auto; padding: 3px 8px; }
+    body:not(.embedded) .leg-unit { font-size: 9.5px; min-width: 28px; }
+    body:not(.embedded) .leg-bar { flex: 1; min-width: 60px; height: 6px; }
+    body:not(.embedded) .leg-ticks { font-size: 9px; gap: 4px; }
+
+    body:not(.embedded) .timeline {
+      left: 8px; right: 8px; bottom: calc(48px + env(safe-area-inset-bottom)); width: auto; gap: 5px;
+    }
+    body:not(.embedded) #playBtn { width: 28px; height: 28px; font-size: 12px; }
+    body:not(.embedded) #nowBtn { height: 24px; padding: 0 6px; font-size: 10px; margin-bottom: 2px; }
+    body:not(.embedded) .tl-body { padding-top: 16px; }
+    body:not(.embedded) #timeBub { font-size: 9.5px; padding: 1px 6px; }
+    body:not(.embedded) .tl-track { padding: 4px 7px 2px; }
+    body:not(.embedded) .tl-ticks { font-size: 8.8px; height: 13px; }
+    body:not(.embedded) #meteoBar {
+      left: 8px; right: 8px; width: auto; bottom: calc(182px + env(safe-area-inset-bottom));
+    }
+
+    /* 方案 A：超薄 44px 贴底五栏导航（无凸出大圆球，实色不透底） */
+    body:not(.embedded) .m-tabbar {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+      height: calc(44px + env(safe-area-inset-bottom));
+      display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
+      background: #071529;
+      border-top: 1px solid rgba(186, 230, 253, 0.16);
+      padding: 2px 4px env(safe-area-inset-bottom);
+    }
+    .mtb {
+      text-decoration: none; color: #94a3b8;
+      font-size: 9.5px; font-weight: 600; display: flex; flex-direction: column;
+      align-items: center; gap: 1px; padding: 2px 0; line-height: 1.1;
+    }
+    .mtb .mi { font-size: 16px; line-height: 1; display: inline-flex; }
+    .mtb-map { color: #38bdf8; font-weight: 700; position: relative; }
+    .mtb-map::after {
+      content: ""; position: absolute; bottom: -2px; width: 16px; height: 2px;
+      border-radius: 99px; background: #38bdf8;
+    }
+    /* 手机窄屏下的嵌入式 iframe 专属紧凑布局（消除搜索框/趋势条/时间线/色条互相遮挡） */
+    body.embedded .search-box {
+      top: 8px; left: 8px; right: 66px; width: auto; height: 32px;
+      padding: 0 8px 0 10px;
+    }
+    body.embedded .search-box input { font-size: 12px; }
+    body.embedded .search-drop { top: 44px; left: 8px; right: 66px; width: auto; }
+    body.embedded .rail {
+      top: 8px; right: 6px; padding: 4px 3px; gap: 2px; border-radius: 14px;
+    }
+    body.embedded .rbtn { font-size: 9.5px; padding: 2px 2px 2px 5px; gap: 3px; }
+    body.embedded .rbtn .ico { width: 22px; height: 22px; font-size: 12px; }
+    body.embedded .dock-br {
+      left: 8px; right: 8px; bottom: 58px;
+      align-items: stretch; gap: 4px; pointer-events: none;
+    }
+    body.embedded .dock-br .toggles {
+      justify-content: flex-start; flex-wrap: nowrap; gap: 4px; pointer-events: auto;
+    }
+    body.embedded .sw-btn { font-size: 10px; padding: 3px 7px; white-space: nowrap; }
+    body.embedded .dock-br .tool-row {
+      position: fixed; right: 8px; bottom: 108px; pointer-events: auto; padding: 2px;
+    }
+    body.embedded .t-ico { width: 26px; height: 24px; }
+    body.embedded .dock-br .legend {
+      width: 100%; justify-content: space-between; pointer-events: auto; padding: 3px 8px;
+    }
+    body.embedded .leg-unit { font-size: 9.5px; min-width: 28px; }
+    body.embedded .leg-bar { flex: 1; min-width: 60px; height: 6px; }
+    body.embedded .leg-ticks { font-size: 9px; gap: 4px; }
+    body.embedded .timeline {
+      left: 8px; right: 8px; bottom: 6px; width: auto; gap: 5px;
+    }
+    body.embedded #playBtn { width: 30px; height: 30px; font-size: 13px; }
+    body.embedded #nowBtn { height: 26px; padding: 0 7px; font-size: 10px; margin-bottom: 2px; }
+    body.embedded .tl-body { padding-top: 18px; }
+    body.embedded #timeBub { font-size: 10px; padding: 1px 7px; }
+    body.embedded .tl-track { padding: 5px 8px 3px; }
+    body.embedded .tl-ticks { font-size: 8.8px; height: 13px; }
+    body.embedded #meteoBar {
+      left: 8px; right: 8px; width: auto; bottom: 140px;
+    }
+  }
+
+  /* 鸿蒙/安卓/iOS 双保险：html.is-mobile 同步应用瘦身版布局 + 超薄五栏导航 */
+  html.is-mobile body:not(.embedded) .hud,
+  html.is-mobile body:not(.embedded) .search-box,
+  html.is-mobile body:not(.embedded) .sw-btn {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(8, 22, 44, 0.88) !important;
+  }
+  html.is-mobile body:not(.embedded) .brand-top,
+  html.is-mobile body:not(.embedded) #backBtn { display: none !important; }
+  html.is-mobile body:not(.embedded) .m-topbar {
+    display: flex !important; align-items: center; justify-content: space-between;
+    position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 35;
+    padding: 0 8px; background: rgba(7, 20, 40, 0.94);
+    border-bottom: 1px solid rgba(186, 230, 253, 0.14);
+  }
+  html.is-mobile body:not(.embedded) .search-box {
+    top: 46px !important; left: 8px !important; right: 64px !important; width: auto !important; height: 30px !important; padding: 0 8px !important;
+  }
+  html.is-mobile body:not(.embedded) .search-drop {
+    top: 80px !important; left: 8px !important; right: 64px !important; width: auto !important;
+  }
+  html.is-mobile body:not(.embedded) .rail {
+    top: 46px !important; right: 5px !important; padding: 3px 2px !important; gap: 2px !important; border-radius: 14px !important;
+  }
+  html.is-mobile body:not(.embedded) .rbtn { font-size: 9px !important; padding: 1px 2px 1px 4px !important; gap: 2px !important; }
+  html.is-mobile body:not(.embedded) .rbtn .ico { width: 20px !important; height: 20px !important; font-size: 11.5px !important; }
+  html.is-mobile body:not(.embedded) .dock-br {
+    left: 8px !important; right: 8px !important; bottom: calc(106px + env(safe-area-inset-bottom)) !important;
+    align-items: stretch !important; gap: 4px !important; pointer-events: none;
+  }
+  html.is-mobile body:not(.embedded) .dock-br .toggles { justify-content: flex-start !important; gap: 4px !important; pointer-events: auto; }
+  html.is-mobile body:not(.embedded) .sw-btn { font-size: 9.8px !important; padding: 3px 7px !important; }
+  html.is-mobile body:not(.embedded) .dock-br .tool-row {
+    position: fixed !important; right: 8px !important; bottom: calc(152px + env(safe-area-inset-bottom)) !important; pointer-events: auto; padding: 2px !important; gap: 1px !important;
+  }
+  html.is-mobile body:not(.embedded) .t-ico { width: 24px !important; height: 23px !important; font-size: 12px !important; }
+  html.is-mobile body:not(.embedded) .dock-br .legend { width: 100% !important; justify-content: space-between !important; pointer-events: auto; padding: 3px 8px !important; }
+  html.is-mobile body:not(.embedded) .leg-bar { flex: 1 !important; min-width: 60px !important; }
+  html.is-mobile body:not(.embedded) .timeline { left: 8px !important; right: 8px !important; bottom: calc(48px + env(safe-area-inset-bottom)) !important; width: auto !important; gap: 5px !important; }
+  html.is-mobile body:not(.embedded) #playBtn { width: 28px !important; height: 28px !important; }
+  html.is-mobile body:not(.embedded) #nowBtn { height: 24px !important; padding: 0 6px !important; font-size: 10px !important; }
+  html.is-mobile body:not(.embedded) #meteoBar { left: 8px !important; right: 8px !important; width: auto !important; bottom: calc(182px + env(safe-area-inset-bottom)) !important; }
+  html.is-mobile body:not(.embedded) .m-tabbar {
+    position: fixed !important; left: 0; right: 0; bottom: 0; z-index: 40;
+    height: calc(44px + env(safe-area-inset-bottom));
+    display: grid !important; grid-template-columns: repeat(5, 1fr); align-items: center;
+    background: #071529;
+    border-top: 1px solid rgba(186, 230, 253, 0.16);
+    padding: 2px 4px env(safe-area-inset-bottom);
+  }
+</style>
+<script>
+(function(){
+  try {
+    var ua = navigator.userAgent || '';
+    var isMobUA = /Mobi|Android|HarmonyOS|OpenHarmony|iPhone|iPod|Mobile/i.test(ua);
+    var inIframe = false;
+    try { inIframe = (window.self !== window.top); } catch(e) { inIframe = true; }
+    if (!inIframe && (isMobUA || window.innerWidth <= 720)) {
+      document.documentElement.classList.add('is-mobile');
+    }
+  } catch(e){}
+})();
+</script>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="mapLoader"><div class="spin-ring"></div><div>正在加载 LJGX·AI-Forecast 交互图层...</div></div>
+
+<div class="m-topbar">
+  <div class="mt-left"><img src="assets/logo_64.png" alt="Logo"/>两江观象·AI预报</div>
+  <div class="mt-links">
+    <a class="mt-btn-mob" href="mobile.html#home">手机版</a>
+    <a class="mt-btn-desk" href="dashboard.html">桌面版</a>
+  </div>
+</div>
+
+<div class="search-box">
+  <span class="s-ic" data-ic="ic-search"></span>
+  <input id="qInput" type="text" placeholder="搜索两江街镇或重点枢纽..." autocomplete="off"/>
+  <button class="loc-btn" id="locBtn" title="定位至江北嘴" data-ic="ic-pin"></button>
+</div>
+<div class="search-drop" id="sDrop"></div>
+<a id="backBtn" href="dashboard.html"><span data-ic="ic-back"></span>桌面版</a>
+
+<div class="brand-top"><img src="assets/logo_64.png" alt="Logo"/>两江观象·AI预报 · AI预报动态交互地图（预报数据基于LJGX·AI-Forecast）</div>
+
+<div class="rail hud" id="layerRail">
+  <button class="rbtn active" data-layer="rain">降雨<span class="ico" data-ic="ic-rain"></span></button>
+  <button class="rbtn" data-layer="temp">温度<span class="ico" data-ic="ic-temp"></span></button>
+  <button class="rbtn" data-layer="gust">风速<span class="ico" data-ic="ic-wind"></span></button>
+  <button class="rbtn" data-layer="uwri">内涝<span class="ico" data-ic="ic-waterlog"></span></button>
+  <button class="rbtn" data-layer="radar">雷达<span class="ico" data-ic="ic-radar"></span></button>
+  <button class="rbtn" data-layer="cloud">云量<span class="ico" data-ic="ic-cloud"></span></button>
+  <button class="rbtn" data-layer="pres">气压<span class="ico" data-ic="ic-pres"></span></button>
+  <button class="rbtn" data-layer="aqi">AQI<span class="ico" data-ic="ic-aqi"></span></button>
+</div>
+
+<div class="dock-br">
+  <div class="toggles">
+    <button class="sw-btn on" id="mode3dBtn">3D 沙盘</button>
+    <button class="sw-btn" id="isoBtn">等压线</button>
+    <button class="sw-btn on" id="windBtn">粒子动画</button>
+    <button class="sw-btn on" id="stBtn">站点</button>
+  </div>
+  <div class="tool-row hud">
+    <button class="t-ico" id="zoomPlus" title="放大" data-ic="ic-plus"></button>
+    <button class="t-ico" id="zoomMinus" title="缩小" data-ic="ic-minus"></button>
+    <button class="t-ico" id="resetBtn" title="复位" data-ic="ic-reset"></button>
+    <button class="t-ico" id="fullBtn" title="全屏" data-ic="ic-expand"></button>
+  </div>
+  <div class="legend hud">
+    <span class="leg-unit" id="legUnit">mm/h</span>
+    <div class="leg-bar" id="legBar"></div>
+    <div class="leg-ticks" id="legTicks"></div>
+  </div>
+</div>
+
+<div class="timeline">
+  <button id="playBtn" title="播放/暂停" data-ic="ic-play"></button>
+  <button id="nowBtn" title="回到当前时刻">此刻</button>
+  <div class="tl-body">
+    <div id="timeBub">--</div>
+    <div class="tl-track hud">
+      <input id="slider" type="range" min="0" max="0" value="0"/>
+      <div class="tl-ticks" id="ticksRow"></div>
+    </div>
+  </div>
+</div>
+
+<div id="meteoBar" class="hud">
+  <div class="mh">
+    <span id="meteoTitle" style="font-weight:700;color:#7dd3fc;">逐小时预报</span>
+    <button class="mx" id="meteoCloseBtn" title="关闭" data-ic="ic-close"></button>
+  </div>
+  <canvas id="meteoCv"></canvas>
+</div>
+
+<div class="stem-box" id="hoverStem">
+  <div class="stem-card" id="hoverCard"></div>
+  <div class="stem-line"></div><div class="stem-dot"></div>
+</div>
+<div class="stem-box" id="pinStem">
+  <div class="stem-card" id="pinCard"></div>
+  <div class="stem-line"></div><div class="stem-dot"></div>
+</div>
+
+<nav class="m-tabbar">
+  <a class="mtb" href="mobile.html#home"><span class="mi" data-ic="ic-home"></span>概览</a>
+  <a class="mtb" href="mobile.html#wl"><span class="mi" data-ic="ic-waterlog"></span>内涝</a>
+  <span class="mtb mtb-map"><span class="mi" data-ic="ic-globe"></span>地图</span>
+  <a class="mtb" href="mobile.html#sum"><span class="mi" data-ic="ic-summary"></span>综合</a>
+  <a class="mtb" href="mobile.html#st"><span class="mi" data-ic="ic-station"></span>点位</a>
+</nav>
+
+<script src="assets/icons.js?v=4064d63f"></script>
+<script src="assets/data_client.js?v=4064d63f"></script>
+<script src="assets/app_windy_map.js?v=4064d63f"></script>
+</body>
+</html>
