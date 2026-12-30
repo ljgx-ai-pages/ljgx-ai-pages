@@ -20,6 +20,21 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
   };
 }
 const IS_EMBEDDED = document.body.classList.contains('embedded');
+window.__LJGX_MAP_READY__ = false;
+// 兜底：任何脚本异常/关键资源加载失败都在加载遮罩上给出可读原因与构建号，避免白屏无提示
+window.addEventListener('error', function (ev) {
+  try {
+    if (window.__LJGX_MAP_READY__) return;
+    if (ev && ev.target && ev.target.tagName === 'SCRIPT' && ev.target.src && ev.target.src.indexOf('map_fields_') >= 0) return;
+    var msg = (ev && ev.message) ? ev.message : ('资源加载失败 ' + ((ev && ev.target && (ev.target.src || ev.target.href)) || ''));
+    var ld = document.getElementById('mapLoader');
+    if (ld) {
+      ld.classList.remove('hide');
+      ld.style.display = '';
+      ld.innerHTML = '<div style="max-width:340px;padding:16px;text-align:center;line-height:1.6;color:#fecaca;">交互地图脚本异常：' + msg + '<br><span style="font-size:11px;opacity:.75;">版本 ' + (window.LJGX_BUILD || 'unknown') + '</span></div>';
+    }
+  } catch (e) {}
+}, true);
 
 function hydrateMapIcons() {
   document.querySelectorAll('[data-ic]').forEach((el) => {
@@ -2050,6 +2065,7 @@ if (loader) {
   loader.classList.add('hide');
   setTimeout(() => { loader.style.display = 'none'; }, 320);
 }
+window.__LJGX_MAP_READY__ = true;
 requestAnimationFrame(loop);
 }
 
@@ -2058,7 +2074,7 @@ requestAnimationFrame(loop);
     window.LJGXData.fetchMapBundle()
       .then(initWindyApp)
       .catch((err) => {
-        setLoaderError('交互地图数据加载失败：' + (err && err.message ? err.message : err));
+        setLoaderError('交互地图数据加载失败：' + (err && err.message ? err.message : err) + '<br><span style="font-size:11px;opacity:.75;">版本 ' + (window.LJGX_BUILD || 'unknown') + '</span>');
       });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
